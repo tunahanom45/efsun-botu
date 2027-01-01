@@ -38,6 +38,7 @@ Oyunu **pencere modunda** aç, efsunlanacak eşyayı ve efsun değiştirme pence
    - **Biri gelse yeter:** Herhangi biri gelince durur.
 6. **BAŞLAT** ya da **F9**. Program simge durumuna küçülür ki tıklama yerlerinin önünde kalmasın.
    - **F9:** Başlat / Durdur   **F10:** Acil durdur (oyun açıkken de çalışır)
+   - **F5:** Tuş makrosunu başlatır / durdurur
    - Bulunca 3 bip çalar, pencere geri gelir, efsunun görüntüsü `bulunan_efsun.png` olarak kaydedilir.
 
 Ayarlar `ayarlar.json` dosyasına kendiliğinden kaydedilir; bir dahaki açılışta hazır gelir.

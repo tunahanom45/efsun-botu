@@ -1,12 +1,12 @@
 {
- "surum": 6,
+ "surum": 7,
  "dosyalar": {
-  "efsun_botu.py": "04dd7299bbd74f47be56ae5f92e77e79f9c91cd9e9b74a11743d313c68046c4a",
+  "efsun_botu.py": "5f58fa13cd08d15c4204c91cb04026c03ede45c0c6114c2762115f045e0396e6",
   "efsun_okuyucu.py": "9ba2048b0dee16ef6d0a85ec70335312c4ea9112002e44d9ba72ef905e6c0405",
   "guncelle.py": "bbac4735a18772195787ecbd1f406a3615ad7c70e4e3c8d74c0bd1806499f2dd",
   "requirements.txt": "c2acf9caf466c92e78d21674d03abd364dba2f8b98ea0f9c925d762de6ed14f9",
   "baslat.bat": "77d1e47f41688ef08932a9b81bf3de9773e33d1e206c01b3e4cc58ce54e67f8c",
   "exe_yap.bat": "deb5455bfe5fc256edf002a7d51fce921c92ef210efbf9ab5dbfa2824a05bf6b",
-  "KURULUM.md": "d02e855f21a565f63b01e37dbcf61ee547bdfa0e1103f5186f5dc03305518c6c"
+  "KURULUM.md": "55e9fe7182fc015e5323c8bb8d1701c6ba93b26deff157cf90f84c1facbb2cdb"
  }
 }

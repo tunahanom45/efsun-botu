@@ -236,6 +236,9 @@ MAKRO_VARSAYILAN = {
 MAKRO_ESKI_ARALIK = 100   # eski varsayılan: tuşlar neredeyse aynı anda basılıyordu
 MAKRO_BASILI_MS = 60      # her tuş bu kadar basılı tutulup bırakılır (oyun kesin algılasın)
 MAKRO_EN_AZ_ARALIK = 300  # iki basış arası bundan kısa olamaz
+# Botun kendi kısayolları: makro bunlara basarsa bot kendini başlatıp durdurur, o yüzden basılmaz
+KISAYOL_TUSLARI = {"f5": "makroyu başlatıp durdurur", "f9": "efsun botunu başlatıp durdurur",
+                   "f10": "acil durdurur"}
 
 
 def on_pencere():
@@ -349,8 +352,16 @@ class MakroBot(threading.Thread):
     def run(self):
         tut = self.m.get("tut") or {}
         tutulan = tut.get("tus") if tut.get("acik") and tut.get("tus") else None
+        if tutulan and tutulan.strip().lower() in KISAYOL_TUSLARI:
+            self.log(f"{tutulan.upper()} botun kısayolu ({KISAYOL_TUSLARI[tutulan.strip().lower()]}), basılı tutulmayacak.")
+            tutulan = None
+        for t in self.m.get("tuslar", []):
+            ad = (t.get("tus") or "").strip().lower()
+            if t.get("acik") and ad in KISAYOL_TUSLARI:
+                self.log(f"{ad.upper()} botun kısayolu ({KISAYOL_TUSLARI[ad]}), makro bu tuşa basmayacak.")
         kalan = {i: int(t.get("adet") or 0) for i, t in enumerate(self.m.get("tuslar", []))
-                 if t.get("acik") and t.get("tus") and int(t.get("adet") or 0) > 0}
+                 if t.get("acik") and t.get("tus") and int(t.get("adet") or 0) > 0
+                 and t.get("tus").strip().lower() not in KISAYOL_TUSLARI}
         tuslar = self.m.get("tuslar", [])
         aralik = max(MAKRO_EN_AZ_ARALIK, int(self.m.get("aralik_ms") or MAKRO_VARSAYILAN["aralik_ms"])) / 1000.0
         toplam = sum(kalan.values())
@@ -359,7 +370,7 @@ class MakroBot(threading.Thread):
             if self._oyunu_bekle(tutulan) and tutulan:
                 self.log(f"{tutulan} basılı tutuluyor.")
             if not kalan:
-                self.log("Basılacak tuş seçili değil. Sadece basılı tutuyorum, durdurmak için F8.")
+                self.log("Basılacak tuş seçili değil. Sadece basılı tutuyorum, durdurmak için F5.")
                 while not self._bekle(0.05, tutulan):
                     pass
             while kalan and not self.dur_istegi.is_set():
@@ -937,7 +948,7 @@ class Uygulama:
         if getattr(self, "makro_pen", None) and self.makro_pen.winfo_exists():
             self.makro_pen.lift(); return
         m = self._makro_ayar()
-        pen = tk.Toplevel(self.kok); pen.title("Tuş makrosu  -  F8: Başlat/Durdur"); pen.resizable(False, False)
+        pen = tk.Toplevel(self.kok); pen.title("Tuş makrosu  -  F5: Başlat/Durdur"); pen.resizable(False, False)
         self.makro_pen = pen
         p = dict(padx=6, pady=3)
         ttk.Label(pen, text="Açık olanlar çalışır. Kutuyu kaldırarak tek tek kapatabilirsin.").grid(
@@ -963,12 +974,12 @@ class Uygulama:
         ttk.Label(pen, text="Her basış arası (ms):").grid(row=r, column=0, columnspan=2, sticky="w", **p)
         self.mk_aralik = tk.StringVar(value=str(m.get("aralik_ms", MAKRO_VARSAYILAN["aralik_ms"])))
         ttk.Entry(pen, textvariable=self.mk_aralik, width=8).grid(row=r, column=2, sticky="w", **p)
-        self.mk_btn = ttk.Button(pen, text="BAŞLAT (F8)", command=self._makro_baslat_durdur)
+        self.mk_btn = ttk.Button(pen, text="BAŞLAT (F5)", command=self._makro_baslat_durdur)
         self.mk_btn.grid(row=r + 1, column=0, columnspan=2, sticky="w", **p)
         self.mk_durum = ttk.Label(pen, text="Hazır")
         self.mk_durum.grid(row=r + 1, column=2, columnspan=2, sticky="w", **p)
         if getattr(self, "makro", None) and self.makro.is_alive():
-            self.mk_btn.config(text="DURDUR (F8)")
+            self.mk_btn.config(text="DURDUR (F5)")
         pen.protocol("WM_DELETE_WINDOW", lambda: (self._makro_formdan_oku(), self._kaydet(), pen.destroy()))
 
     def _makro_formdan_oku(self):
@@ -1004,8 +1015,8 @@ class Uygulama:
         self.makro = MakroBot(json.loads(json.dumps(m)), self.kuyruk)
         self.makro.start()
         if getattr(self, "makro_pen", None) and self.makro_pen.winfo_exists():
-            self.mk_btn.config(text="DURDUR (F8)"); self.mk_durum.config(text="Çalışıyor...")
-        self._log("[Makro] Başladı. Oyun penceresine tıkla ki tuşlar oyuna gitsin. Durdurmak için F8 ya da F10.")
+            self.mk_btn.config(text="DURDUR (F5)"); self.mk_durum.config(text="Çalışıyor...")
+        self._log("[Makro] Başladı. Oyun penceresine tıkla ki tuşlar oyuna gitsin. Durdurmak için F5 ya da F10.")
 
     def _sifirla(self, sor=True):
         if self.bot and self.bot.is_alive():
@@ -1146,7 +1157,7 @@ class Uygulama:
         self.baslat_btn.pack(side="left", **p)
         ttk.Button(alt, text="Ayarları kaydet", command=lambda: (self._kaydet(), self._log("Ayarlar kaydedildi."))).pack(side="left", **p)
         ttk.Button(alt, text="Ayarları sıfırla", command=self._sifirla).pack(side="left", **p)
-        ttk.Button(alt, text="Tuş makrosu (F8)", command=self._makro_penceresi).pack(side="left", **p)
+        ttk.Button(alt, text="Tuş makrosu (F5)", command=self._makro_penceresi).pack(side="left", **p)
         self.durum = ttk.Label(alt, text="Hazır", font=("Segoe UI", 10, "bold"))
         self.durum.pack(side="right", **p)
 
@@ -1472,11 +1483,11 @@ class Uygulama:
                     if getattr(self, "makro_pen", None) and self.makro_pen.winfo_exists():
                         b, t, durdu = veri if isinstance(veri, tuple) else (veri, 0, False)
                         yazi = f"Durduruldu ({b}/{t})" if durdu else f"Bitti ({b}/{t})"
-                        self.mk_btn.config(text="BAŞLAT (F8)"); self.mk_durum.config(text=yazi)
+                        self.mk_btn.config(text="BAŞLAT (F5)"); self.mk_durum.config(text=yazi)
                 elif tur == "kisayol":
                     if veri == "f9":
                         self._baslat_durdur()
-                    elif veri == "f8":
+                    elif veri == "f5":
                         self._makro_baslat_durdur()
                     elif veri == "f10":
                         if self.bot and self.bot.is_alive():
@@ -1488,9 +1499,9 @@ class Uygulama:
         self.kok.after(50, self._kuyruk_isle)
 
     def _kisayol_dinle(self):
-        onceki = {0x77: False, 0x78: False, 0x79: False}  # F8, F9, F10
+        onceki = {0x74: False, 0x78: False, 0x79: False}  # F5, F9, F10
         while True:
-            for vk, ad in ((0x77, "f8"), (0x78, "f9"), (0x79, "f10")):
+            for vk, ad in ((0x74, "f5"), (0x78, "f9"), (0x79, "f10")):
                 basili = tus_basili_mi(vk)
                 if basili and not onceki[vk]:
                     self.kuyruk.put(("kisayol", ad))
