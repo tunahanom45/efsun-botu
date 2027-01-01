@@ -250,8 +250,6 @@ class MakroBot(threading.Thread):
     Sadece oyun penceresi öndeyken çalışır: başka pencereye geçince bekler,
     oyuna dönünce basılı tuşu yeniden basıp kaldığı yerden devam eder."""
 
-    YENILEME = 0.5  # basılı tuşu bu aralıkla yeniden bildir
-
     def __init__(self, makro, kuyruk, on_pencere_f=None, pid_f=None):
         super().__init__(daemon=True)
         self.m = makro
@@ -306,8 +304,6 @@ class MakroBot(threading.Thread):
                     self.log("Oyuna döndün, devam ediyorum.")
                 if tutulan and not self._tutuluyor:
                     self._tut(tutulan)
-                elif tutulan and time.monotonic() - self._son_yenileme >= self.YENILEME:
-                    self._tut(tutulan)  # oyun tuşu unuttuysa yeniden görsün
                 return True
             if tutulan:
                 self._birak(tutulan)
