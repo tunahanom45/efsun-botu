@@ -1311,12 +1311,25 @@ class Uygulama:
 
 
 def main():
+    mesajlar = []
+    surum = 0
+    try:
+        import guncelle
+        guncelle.guncellemeyi_uygula(log=mesajlar.append)  # yeni sürüm varsa indirir ve yeniden başlatır
+        surum = guncelle.yerel_surum().get("surum", 0)
+    except Exception as h:
+        mesajlar.append(f"Güncelleme kontrolünde hata: {h}")
     kok = tk.Tk()
     try:
         ttk.Style().theme_use("vista" if WINDOWS else "clam")
     except Exception:
         pass
-    Uygulama(kok)
+    app = Uygulama(kok)
+    if surum:
+        kok.title(kok.title() + f"   (sürüm {surum})")
+        mesajlar.append(f"Sürüm {surum}. Güncellemeler her açılışta otomatik kontrol ediliyor.")
+    for m in mesajlar:
+        app._log(m)
     kok.mainloop()
 
 
