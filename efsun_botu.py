@@ -373,19 +373,21 @@ class MakroBot(threading.Thread):
                 self.log("Basılacak tuş seçili değil. Sadece basılı tutuyorum, durdurmak için F5.")
                 while not self._bekle(0.05, tutulan):
                     pass
-            while kalan and not self.dur_istegi.is_set():
-                for i in list(kalan):
+            # Sırayla: listedeki ilk tuşa "Kaç kez" kadar bas, bitince sonraki tuşa geç.
+            # Her basış tek tuş: bas, basılı tut, bırak, sonra "Her basış arası" kadar bekle.
+            for i in sorted(kalan):
+                if self.dur_istegi.is_set():
+                    break
+                ad, adet = tuslar[i]["tus"], kalan[i]
+                self.log(f"{ad.upper()} tuşuna {adet} kez basılıyor.")
+                for n in range(1, adet + 1):
                     if not self._oyunu_bekle(tutulan):
                         break
-                    # Tek tuş: bas, basılı tut, bırak. Sonra bir sonraki tuşa geçmeden
-                    # "Basışlar arası" kadar bekle. Aynı anda asla iki tuş basılmaz.
-                    tusa_bas(tuslar[i]["tus"], MAKRO_BASILI_MS / 1000.0)
-                    kalan[i] -= 1; basilan += 1
-                    if kalan[i] <= 0:
-                        del kalan[i]
+                    tusa_bas(ad, MAKRO_BASILI_MS / 1000.0)
+                    basilan += 1
+                    self.kuyruk.put(("makro_ilerleme", (basilan, toplam, ad, n, adet)))
                     if self._bekle(aralik, tutulan):
                         break
-                self.kuyruk.put(("makro_ilerleme", (basilan, toplam)))
             if not self.dur_istegi.is_set():
                 self.log(f"Bitti: toplam {basilan} tuşa basıldı.")
             else:
@@ -1478,7 +1480,10 @@ class Uygulama:
                         self.durum.config(text="Durdu")
                 elif tur == "makro_ilerleme":
                     if getattr(self, "makro_pen", None) and self.makro_pen.winfo_exists():
-                        self.mk_durum.config(text=f"{veri[0]}/{veri[1]} basıldı")
+                        if len(veri) >= 5:
+                            self.mk_durum.config(text=f"{veri[2].upper()}: {veri[3]}/{veri[4]}   (toplam {veri[0]}/{veri[1]})")
+                        else:
+                            self.mk_durum.config(text=f"{veri[0]}/{veri[1]} basıldı")
                 elif tur == "makro_bitti":
                     if getattr(self, "makro_pen", None) and self.makro_pen.winfo_exists():
                         b, t, durdu = veri if isinstance(veri, tuple) else (veri, 0, False)
