@@ -1,0 +1,6 @@
+mss
+pillow
+numpy
+onnxruntime
+rapidocr
+pytesseract

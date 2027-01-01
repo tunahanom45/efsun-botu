@@ -1,0 +1,57 @@
+{
+  "alan": null,
+  "adimlar": [],
+  "ustune_gel": null,
+  "hedefler": [],
+  "mod": "hepsi",
+  "okuma_gecikmesi_ms": 400,
+  "adim_arasi_ms": 150,
+  "maks_deneme": 500,
+  "motor": "rapid",
+  "buyutme": 3,
+  "cift_okuma": true,
+  "ayni_sinir": 6,
+  "bos_sinir": 5,
+  "tik_modu": "gercek",
+  "makro": {
+    "tut": {
+      "tus": "space",
+      "acik": true
+    },
+    "tuslar": [
+      {
+        "tus": "3",
+        "adet": 200,
+        "acik": true
+      },
+      {
+        "tus": "4",
+        "adet": 200,
+        "acik": true
+      },
+      {
+        "tus": "f1",
+        "adet": 200,
+        "acik": true
+      },
+      {
+        "tus": "f2",
+        "adet": 200,
+        "acik": true
+      },
+      {
+        "tus": "f3",
+        "adet": 200,
+        "acik": true
+      },
+      {
+        "tus": "f4",
+        "adet": 200,
+        "acik": true
+      }
+    ],
+    "aralik_ms": 100
+  },
+  "bolme_y": 517,
+  "pencere": "880x760+338+338"
+}
