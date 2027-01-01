@@ -197,7 +197,7 @@ def vk_bul(ad: str):
     return None
 
 
-def tusa_bas(ad: str):
+def tusa_bas(ad: str, basili_sn: float = 0.04):
     if not WINDOWS:
         return
     vk = vk_bul(ad)
@@ -206,7 +206,7 @@ def tusa_bas(ad: str):
     scan = user32.MapVirtualKeyW(vk, 0)
     asagi = INPUT(type=INPUT_KEYBOARD, u=_INPUTunion(ki=KEYBDINPUT(0, scan, KEYEVENTF_SCANCODE, 0, 0)))
     yukari = INPUT(type=INPUT_KEYBOARD, u=_INPUTunion(ki=KEYBDINPUT(0, scan, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP, 0, 0)))
-    _gonder(asagi); time.sleep(0.04); _gonder(yukari)
+    _gonder(asagi); time.sleep(basili_sn); _gonder(yukari)
 
 
 def _tus_olay(ad: str, yukari: bool):
@@ -231,8 +231,11 @@ def tusu_birak(ad: str):
 MAKRO_VARSAYILAN = {
     "tut": {"tus": "space", "acik": True},
     "tuslar": [{"tus": t, "adet": 200, "acik": True} for t in ("3", "4", "f1", "f2", "f3", "f4")],
-    "aralik_ms": 100,
+    "aralik_ms": 1000,
 }
+MAKRO_ESKI_ARALIK = 100   # eski varsayılan: tuşlar neredeyse aynı anda basılıyordu
+MAKRO_BASILI_MS = 60      # her tuş bu kadar basılı tutulup bırakılır (oyun kesin algılasın)
+MAKRO_EN_AZ_ARALIK = 300  # iki basış arası bundan kısa olamaz
 
 
 def on_pencere():
@@ -349,7 +352,7 @@ class MakroBot(threading.Thread):
         kalan = {i: int(t.get("adet") or 0) for i, t in enumerate(self.m.get("tuslar", []))
                  if t.get("acik") and t.get("tus") and int(t.get("adet") or 0) > 0}
         tuslar = self.m.get("tuslar", [])
-        aralik = max(10, int(self.m.get("aralik_ms") or 100)) / 1000.0
+        aralik = max(MAKRO_EN_AZ_ARALIK, int(self.m.get("aralik_ms") or MAKRO_VARSAYILAN["aralik_ms"])) / 1000.0
         toplam = sum(kalan.values())
         basilan = 0
         try:
@@ -363,7 +366,9 @@ class MakroBot(threading.Thread):
                 for i in list(kalan):
                     if not self._oyunu_bekle(tutulan):
                         break
-                    tusa_bas(tuslar[i]["tus"])
+                    # Tek tuş: bas, basılı tut, bırak. Sonra bir sonraki tuşa geçmeden
+                    # "Basışlar arası" kadar bekle. Aynı anda asla iki tuş basılmaz.
+                    tusa_bas(tuslar[i]["tus"], MAKRO_BASILI_MS / 1000.0)
                     kalan[i] -= 1; basilan += 1
                     if kalan[i] <= 0:
                         del kalan[i]
@@ -374,12 +379,15 @@ class MakroBot(threading.Thread):
                 self.log(f"Bitti: toplam {basilan} tuşa basıldı.")
             else:
                 self.log(f"Durduruldu ({basilan}/{toplam}).")
+            self.durduruldu = self.dur_istegi.is_set()
+            self.toplam = toplam
         except Exception as h:
             self.log(f"HATA: {h}")
         finally:
             if tutulan:
                 self._birak(tutulan)  # tuş basılı kalmasın
-            self.kuyruk.put(("makro_bitti", basilan))
+            self.kuyruk.put(("makro_bitti", (basilan, getattr(self, "toplam", 0),
+                                             getattr(self, "durduruldu", True))))
 
 
 def bip(basari=True):
@@ -917,6 +925,12 @@ class Uygulama:
         m = self.ayar.get("makro")
         if not m:
             m = json.loads(json.dumps(MAKRO_VARSAYILAN)); self.ayar["makro"] = m
+        if not m.get("aralik_v6"):
+            # Eski varsayılan 100 ms'de 6 tuş 1 saniyeden kısa sürede basılıyor, oyunda hepsi
+            # aynı anda basılmış gibi oluyordu. Değiştirilmemiş eski değeri yeni varsayılana çek.
+            if int(m.get("aralik_ms") or MAKRO_ESKI_ARALIK) <= MAKRO_ESKI_ARALIK:
+                m["aralik_ms"] = MAKRO_VARSAYILAN["aralik_ms"]
+            m["aralik_v6"] = True
         return m
 
     def _makro_penceresi(self):
@@ -946,8 +960,8 @@ class Uygulama:
             ttk.Entry(pen, textvariable=n, width=8).grid(row=4 + i, column=2, sticky="w", **p)
             self.mk_satirlar.append((a, k, n))
         r = 4 + len(m["tuslar"])
-        ttk.Label(pen, text="Basışlar arası (ms):").grid(row=r, column=0, columnspan=2, sticky="w", **p)
-        self.mk_aralik = tk.StringVar(value=str(m.get("aralik_ms", 100)))
+        ttk.Label(pen, text="Her basış arası (ms):").grid(row=r, column=0, columnspan=2, sticky="w", **p)
+        self.mk_aralik = tk.StringVar(value=str(m.get("aralik_ms", MAKRO_VARSAYILAN["aralik_ms"])))
         ttk.Entry(pen, textvariable=self.mk_aralik, width=8).grid(row=r, column=2, sticky="w", **p)
         self.mk_btn = ttk.Button(pen, text="BAŞLAT (F8)", command=self._makro_baslat_durdur)
         self.mk_btn.grid(row=r + 1, column=0, columnspan=2, sticky="w", **p)
@@ -971,9 +985,10 @@ class Uygulama:
             tuslar.append({"tus": k.get().strip().lower(), "adet": adet, "acik": bool(a.get())})
         m["tuslar"] = tuslar
         try:
-            m["aralik_ms"] = max(10, int(self.mk_aralik.get()))
+            m["aralik_ms"] = max(MAKRO_EN_AZ_ARALIK, int(self.mk_aralik.get()))
         except ValueError:
-            m["aralik_ms"] = 100
+            m["aralik_ms"] = MAKRO_VARSAYILAN["aralik_ms"]
+        m["aralik_v6"] = True
         return m
 
     def _makro_baslat_durdur(self):
@@ -1455,7 +1470,9 @@ class Uygulama:
                         self.mk_durum.config(text=f"{veri[0]}/{veri[1]} basıldı")
                 elif tur == "makro_bitti":
                     if getattr(self, "makro_pen", None) and self.makro_pen.winfo_exists():
-                        self.mk_btn.config(text="BAŞLAT (F8)"); self.mk_durum.config(text=f"Bitti ({veri})")
+                        b, t, durdu = veri if isinstance(veri, tuple) else (veri, 0, False)
+                        yazi = f"Durduruldu ({b}/{t})" if durdu else f"Bitti ({b}/{t})"
+                        self.mk_btn.config(text="BAŞLAT (F8)"); self.mk_durum.config(text=yazi)
                 elif tur == "kisayol":
                     if veri == "f9":
                         self._baslat_durdur()
