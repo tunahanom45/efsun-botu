@@ -16,7 +16,7 @@ import os
 # Kendi sunucunda farklı yazılan efsunlar varsa buraya ekleyebilirsin.
 # ---------------------------------------------------------------------------
 BILINEN_EFSUNLAR = [
-    "Maks. HP", "Maks. SP", "Yaşam Gücü", "Zeka", "Güç", "Çeviklik",
+    "Max. HP", "Max. SP", "Yaşam Gücü", "Zeka", "Güç", "Çeviklik",
     "Saldırı Hızı", "Hareket Hızı", "Büyü Hızı",
     "HP Üretimi", "SP Üretimi", "HP Emme", "SP Emme",
     "Zehirleme Şansı", "Sersemletme Şansı", "Yavaşlatma Şansı",
@@ -55,9 +55,10 @@ BILINEN_EFSUNLAR = [
     "Büyü Saldırı Değeri", "Saldırı Değeri Bonusu", "Savunma Değeri",
     "Canavarlara Karşı Direnç", "Yarı İnsanlara Karşı Direnç",
     "Sersemletme Şansı", "Kritik Vuruş Direnci", "Delici Vuruş Direnci",
-    "Maks. HP %", "Maks. SP %",
+    "Max. HP %", "Max. SP %",
     "EXP Bonus Şansı", "Sersemlik Karşısında Bağışıklık", "Yavaşlık Karşısında Bağışıklık",
     "Düşme Karşısında Bağışıklık", "Defans",
+    "Yakın Dövüş Vuruşlarını Yansıtma Şansı", "Çift El Savunma",
 ]
 BILINEN_EFSUNLAR = list(dict.fromkeys(BILINEN_EFSUNLAR))  # tekrarları at
 
@@ -69,8 +70,10 @@ TAKMA_ADLAR = {
     "oz": ["Ortalama Zarar"], "bh": ["Beceri Hasarı"],
     "krit": ["Kritik Vuruş Şansı"], "delici": ["Delici Vuruş Şansı"],
     "yari": ["Yarı İnsanlara Karşı Güçlü"], "yi": ["Yarı İnsanlara Karşı Güçlü"],
-    "hp": ["Maks. HP", "Maks. HP %", "HP Üretimi", "HP Emme"],
-    "sp": ["Maks. SP", "Maks. SP %", "SP Üretimi", "SP Emme"],
+    "hp": ["Max. HP", "Max. HP %", "HP Üretimi", "HP Emme"],
+    "sp": ["Max. SP", "Max. SP %", "SP Üretimi", "SP Emme"],
+    "max": ["Max. HP", "Max. HP %", "Max. SP", "Max. SP %"],
+    "maks": ["Max. HP", "Max. HP %", "Max. SP", "Max. SP %"],
     "vit": ["Canlılık", "Yaşam Gücü"], "can": ["Canlılık"], "yasam": ["Yaşam Gücü", "Canlılık"],
     "str": ["Güç"], "dex": ["Çeviklik"], "int": ["Zeka"],
     "yang": ["Yang Düşürme Şansı", "Yang Düşme Şansı"], "drop": ["Eşya Düşürme Şansı", "Eşya Düşme Şansı"],
@@ -87,9 +90,11 @@ _TR_ASCII = str.maketrans({
 
 
 def sadelestir(metin: str) -> str:
-    """Türkçe harfleri sadeleştirir, küçük harfe çevirir, noktalama ve sayıları atar."""
-    m = metin.translate(_TR_ASCII).lower()
+    """Türkçe harfleri sadeleştirir, küçük harfe çevirir, noktalama ve sayıları atar.
+    '%' işareti 'yuzde' kelimesine çevrilir: 'Max. HP %' ile 'Max. HP' ayrı efsunlardır."""
+    m = metin.replace("%", " yuzde ").translate(_TR_ASCII).lower()
     m = re.sub(r"[^a-z ]+", " ", m)
+    m = re.sub(r"\bmaks?\b|\bmax\b|\bmaximum\b|\bmaksimum\b", "maks", m)  # Max./Maks. aynı
     return re.sub(r"\s+", " ", m).strip()
 
 
@@ -197,8 +202,30 @@ def _deger_parcasi_mi(parca: str) -> bool:
     return rakam > 0 and harf <= max(1, rakam // 2)
 
 
-def satir_ayristir(satir: str):
-    """'Ortalama Zarar +%35' -> ('Ortalama Zarar', 35). Değer yoksa ikinci eleman None."""
+HP_SP = {"maks hp", "maks sp"}
+
+
+def _hp_yuzdelik_mi(t: str) -> bool:
+    """Max. HP / Max. SP satırında değer yüzdelik mi? Bu sunucuda iki ayrı HP efsunu var:
+    'Max. HP +500' (düz) ve 'Max. HP %5' (yüzdelik). OCR '%' işaretini '96', '9', '6' okuyabilir."""
+    if "%" in t:
+        return True
+    d = re.sub(r"\D", "", t)
+    if not d:
+        return False
+    if d.startswith("96") and 3 <= len(d) <= 4:
+        return True  # '%12' -> '9612'
+    if int(d) < 100:
+        return True  # düz HP efsunu 100'den küçük olmaz
+    if len(d) == 3 and d[0] in "96" and int(d) % 50 != 0:
+        return True  # '%15' -> '915'; düz HP değerleri 50'nin katı (500, 1500...)
+    return False
+
+
+def satir_ayristir(satir: str, std_bul=None):
+    """'Ortalama Zarar +%35' -> ('Ortalama Zarar', 35). Değer yoksa ikinci eleman None.
+    std_bul verilirse (isim -> standart ad) değerin düz mü yüzdelik mi olduğuna
+    OCR'ın okuduğu isme göre değil, oturtulduğu efsuna göre karar verilir."""
     isim_p, deger_p = [], []
     # "YasamGucu+2" gibi boşluksuz okunan satırlarda işaretten önce boşluk aç
     satir = re.sub(r"(?<=[A-Za-zÇĞİÖŞÜçğıöşü.])(?=[+%])", " ", satir.strip())
@@ -216,7 +243,17 @@ def satir_ayristir(satir: str):
     t = re.sub(r"[^0-9+%-]", "", t)
     if not re.search(r"\d", t):
         return isim, None
-    if sadelestir(isim) in DUZ_DEGERLI:
+    anahtar = sadelestir(isim)
+    if std_bul:
+        anahtar = std_bul(isim) or anahtar
+    if anahtar in HP_SP or anahtar in {k + " yuzde" for k in HP_SP}:
+        if _hp_yuzdelik_mi(t):
+            isim = re.sub(r"\s*%$", "", isim) + " %"
+            anahtar = None  # yüzdelik yola düş
+        else:
+            isim = re.sub(r"\s*%$", "", isim)
+            anahtar = anahtar.replace(" yuzde", "")
+    if anahtar in DUZ_DEGERLI:
         m = re.search(r"(-?)(\d+)(?:\D+(\d+))?", t.lstrip("+%"))
         if not m:
             return isim, None
@@ -255,7 +292,7 @@ def efsunlari_cikar(satirlar, sozluk: EfsunSozlugu):
         ham = ham.strip()
         if len(sadelestir(ham)) < 2:
             continue
-        isim, deger = satir_ayristir(ham)
+        isim, deger = satir_ayristir(ham, lambda ad: sozluk.bul(ad)[0] if sozluk.bul(ad)[1] > 0 else None)
         std, puan = sozluk.bul(isim)
         if std is None or puan <= 0:
             # Listede olmayan efsun olabilir (sunucuya özel): değeri varsa sakla
@@ -297,9 +334,10 @@ ESANLAMLI = [
     ["Yavaşlatma Şansı", "Yavaşlama Şansı"],
     ["Yaşam Gücü", "Canlılık"],
     ["Oka Karşı Dayanıklılık", "Oka Karşı Savunma"],
-    ["Çift El Savunması", "İki El Savunması"],
+    ["Çift El Savunması", "İki El Savunması", "Çift El Savunma"],
     ["Kritik Vuruşa Karşı Direnç", "Kritik Vuruş Direnci"],
     ["Delici Vuruşa Karşı Direnç", "Delici Vuruş Direnci"],
+    ["Yakın Dövüş Hasarını Yansıtma", "Yakın Dövüş Vuruşlarını Yansıtma Şansı"],
 ]
 _GRUP = {}
 for _i, _g in enumerate(ESANLAMLI):

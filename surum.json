@@ -1,8 +1,8 @@
 {
- "surum": 3,
+ "surum": 4,
  "dosyalar": {
-  "efsun_botu.py": "c3b48f872e31d8c3756fb8316b65b063bf7b6318a8096e8fba6c4c4ea5f8378e",
-  "efsun_okuyucu.py": "fdca389702507d05bd91b4555cf4b84221d1fdd04fae2329d1901b1778bae986",
+  "efsun_botu.py": "da260655d81a92f5937ddc60be0fa926613d71782096b397c8750313d995598f",
+  "efsun_okuyucu.py": "6637ad2a864db7566d58842250d7238f6b5273525e79a02c391ac6b0ef6c467c",
   "guncelle.py": "bbac4735a18772195787ecbd1f406a3615ad7c70e4e3c8d74c0bd1806499f2dd",
   "requirements.txt": "c2acf9caf466c92e78d21674d03abd364dba2f8b98ea0f9c925d762de6ed14f9",
   "baslat.bat": "77d1e47f41688ef08932a9b81bf3de9773e33d1e206c01b3e4cc58ce54e67f8c",

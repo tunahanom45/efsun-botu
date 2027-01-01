@@ -262,6 +262,7 @@ class MakroBot(threading.Thread):
         self._tutuluyor = False
         self._son_yenileme = 0.0
         self._bekliyor = False
+        self._son_oyunda = False
 
     def durdur(self):
         self.dur_istegi.set()
@@ -270,15 +271,23 @@ class MakroBot(threading.Thread):
         self.kuyruk.put(("log", "[Makro] " + mesaj))
 
     def _oyunda(self):
+        # Oyunu pencere tanıtıcısıyla değil, işlemiyle (PID) tanıyoruz: Metin2 istemcisi
+        # sohbet kutusu, onay penceresi gibi anlarda öne başka bir kendi penceresini
+        # getirebiliyor; tanıtıcıya bakınca makro yanlışlıkla "oyundan çıktın" diyordu.
         hwnd = self._on()
         if not WINDOWS and not hwnd:
             return True
+        if not hwnd:
+            return self.oyun is not None and self._son_oyunda  # kısa geçişlerde durumu koru
+        pid = self._pid(hwnd)
         if self.oyun is None:
-            if hwnd and self._pid(hwnd) != self._kendi_pid:
-                self.oyun = hwnd
+            if pid and pid != self._kendi_pid:
+                self.oyun = pid
+                self._son_oyunda = True
                 return True
             return False
-        return hwnd == self.oyun
+        self._son_oyunda = (pid == self.oyun)
+        return self._son_oyunda
 
     def _tut(self, tutulan):
         tusu_tut(tutulan)
@@ -611,7 +620,7 @@ class Bot(threading.Thread):
                 parcalar.append(f"{ad} yok")
             else:
                 tamam = h.en_az <= 0 or d >= h.en_az
-                parcalar.append(f"{ad} {d}" + (" ✔" if tamam else ""))
+                parcalar.append(f"{ad} {d}" + (" ✔" if tamam else f" < {h.en_az}"))
         return " | ".join(parcalar) + f"   ({len(efsunlar)} efsun okundu)"
 
     def adimlari_yap(self):
