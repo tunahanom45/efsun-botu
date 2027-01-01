@@ -143,7 +143,17 @@ class EfsunSozlugu:
             self.isimler.setdefault(s, isim)
 
     def bul(self, ham_isim: str, esik: float = 0.72):
-        """(standart_ad, benzerlik) döndürür. Hiçbirine yakın değilse (ham, 0)."""
+        """(standart_ad, benzerlik) döndürür. Hiçbirine yakın değilse (ham, 0).
+        Sonuçlar hatırlanır: aynı isim her denemede tekrar tekrar hesaplanmasın (hız)."""
+        on = self.__dict__.setdefault("_onbellek", {})
+        anahtar = (ham_isim, esik, len(self.isimler))
+        if anahtar not in on:
+            if len(on) > 5000:
+                on.clear()
+            on[anahtar] = self._bul(ham_isim, esik)
+        return on[anahtar]
+
+    def _bul(self, ham_isim: str, esik: float = 0.72):
         s = sadelestir(ham_isim)
         if not s:
             return None, 0.0
@@ -292,7 +302,10 @@ def efsunlari_cikar(satirlar, sozluk: EfsunSozlugu):
         ham = ham.strip()
         if len(sadelestir(ham)) < 2:
             continue
-        isim, deger = satir_ayristir(ham, lambda ad: sozluk.bul(ad)[0] if sozluk.bul(ad)[1] > 0 else None)
+        def _std(ad):
+            st, pu = sozluk.bul(ad)
+            return st if pu > 0 else None
+        isim, deger = satir_ayristir(ham, _std)
         std, puan = sozluk.bul(isim)
         if std is None or puan <= 0:
             # Listede olmayan efsun olabilir (sunucuya özel): değeri varsa sakla
@@ -521,6 +534,28 @@ class OcrMotoru:
                 eklenen += 1
         return x0, x1, birlesik
 
+    @staticmethod
+    def _yazi_bantlari(g):
+        """Gri (beyaz zemin, koyu yazı) görüntüde yazı bulunan yatay bantlar (ucuz)."""
+        import numpy as np
+        a = np.asarray(g)
+        m = a < 128
+        m[:, m.mean(0) > 0.5] = False  # çerçeve çizgileri
+        m[m.mean(1) > 0.6, :] = False
+        satir = m.sum(1) >= 3
+        bantlar, i, n = [], 0, len(satir)
+        while i < n:
+            if satir[i]:
+                j = i
+                while j < n and satir[j]:
+                    j += 1
+                if j - i >= 4:
+                    bantlar.append((i, j))
+                i = j
+            else:
+                i += 1
+        return bantlar
+
     def _oku_sabit(self, img):
         """Satır yerleri bilindikten sonra sadece o satırları tek seferde okur (hızlı)."""
         import numpy as np
@@ -534,10 +569,26 @@ class OcrMotoru:
                 return []
             if getattr(self._rapid, "text_rec", None) is None:  # tanıma modelini yükle
                 self._rapid(np.full((32, 64, 3), 255, np.uint8), use_det=False, use_cls=False, use_rec=True)
+        # Bu görüntüde yazı olan her bant bilinen bir satır yerine düşüyor mu?
+        # Düşmüyorsa (ör. ilk okumada boş olan yere yeni bir efsun satırı geldiyse)
+        # satır yerlerini bu görüntüden yeniden bul. Eskiden bu satır hiç okunmuyordu
+        # ve o satırdaki efsun (ör. 'Max. HP +1500') "yok" sanılıyordu.
+        bantlar = self._yazi_bantlari(g)
+        if bantlar and not all(any(y0 - 3 <= (b0 + b1) / 2 <= y1 + 3 for y0, y1 in self._kutu[2])
+                               for b0, b1 in bantlar):
+            yeni = self._satirlari_bul(g)
+            if yeni is not None:
+                eski = self._kutu[2]
+                birlesik = list(yeni[2])
+                for y0, y1 in eski:  # eski yerlerden yenisiyle çakışmayanları da tut
+                    if not any(min(y1, b1) - max(y0, b0) > 0 for b0, b1 in birlesik):
+                        birlesik.append((y0, y1))
+                self._kutu = (yeni[0], yeni[1], sorted(birlesik))
         x0, x1, satirlar = self._kutu
         if not hasattr(self, "_onbellek"):
             self._onbellek = {}
         sonuc = [None] * len(satirlar)
+        hamlar = [None] * len(satirlar)
         okunacak, anahtarlar, seritler = [], [], []
         for i, (y0, y1) in enumerate(satirlar):
             ham = g.crop((x0, max(0, y0 - 2), x1, min(g.height, y1 + 2)))
@@ -545,6 +596,7 @@ class OcrMotoru:
             if a.size == 0 or a.min() > 170:  # boş satır: okumaya gerek yok
                 sonuc[i] = ""
                 continue
+            hamlar[i] = ham
             anahtar = a.tobytes()
             if anahtar in self._onbellek:  # bu satır önceki denemeyle aynı: tekrar okuma
                 sonuc[i] = self._onbellek[anahtar]
@@ -557,10 +609,48 @@ class OcrMotoru:
             for i, anahtar, t, puan in zip(okunacak, anahtarlar, cikti.txts, cikti.scores):
                 metin = t.strip() if (t and puan >= 0.5) else ""
                 sonuc[i] = metin
-                if len(self._onbellek) > 2000:
-                    self._onbellek.clear()
-                self._onbellek[anahtar] = metin
+                # Sadece emin olunan okumaları hatırla. Eskiden emin olunmayan (boş ya da
+                # yanlış) bir okuma da saklanıyordu; aynı satır (ör. 'Max. HP +1500') bir
+                # daha gelince hep o yanlış sonuç kullanılıyor, efsun kaçırılıyordu.
+                if metin and puan >= 0.85:
+                    if len(self._onbellek) > 2000:
+                        self._onbellek.clear()
+                    self._onbellek[anahtar] = metin
+        # Hedef satırı gerekirse başka yöntemlerle yeniden okuyabilmek için sakla
+        self._son_seritler = [(sonuc[i], hamlar[i]) for i in range(len(satirlar))
+                              if sonuc[i] and hamlar[i] is not None]
         return [m for m in sonuc if m]
+
+    def satiri_yeniden_oku(self, secici):
+        """Son hızlı okumada secici(metin) True olan satırları farklı büyütmelerle
+        tekrar okur. [(ilk_metin, [farklı okumalar...]), ...] döner."""
+        import numpy as np
+        from PIL import ImageOps
+        sonuc = []
+        for metin, ham in getattr(self, "_son_seritler", []) or []:
+            try:
+                if not secici(metin):
+                    continue
+            except Exception:
+                continue
+            okumalar = []
+            seritler = [np.asarray(ImageOps.expand(ham.resize((ham.width * o, ham.height * o), y), 8,
+                                                   fill=255).convert("RGB"))
+                        for o, y in ((3, Image.LANCZOS), (4, Image.BICUBIC), (3, Image.NEAREST), (4, Image.NEAREST))]
+            try:
+                from rapidocr.ch_ppocr_rec import TextRecInput
+                cikti = self._rapid.text_rec(TextRecInput(img=seritler))  # tek seferde (hızlı)
+                okumalar = [t.strip() for t, p in zip(cikti.txts, cikti.scores) if t and t.strip() and p >= 0.5]
+            except Exception:
+                for x in seritler:
+                    try:
+                        r = self._rapid(x, use_det=False, use_cls=False)
+                    except Exception:
+                        continue
+                    if r is not None and getattr(r, "txts", None) and r.txts[0].strip():
+                        okumalar.append(r.txts[0].strip())
+            sonuc.append((metin, okumalar))
+        return sonuc
 
     def dogrulama_oku(self, img):
         """Hızlı okumadan bağımsız ikinci bir okuma: tam sayfa yazı bulma + satır satır oylama.

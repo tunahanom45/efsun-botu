@@ -30,6 +30,11 @@ from tkinter import ttk, messagebox
 
 from efsun_okuyucu import (BILINEN_EFSUNLAR, TAKMA_ADLAR, EfsunSozlugu, Hedef, OcrMotoru, sadelestir,
                            efsunlari_cikar, hedefleri_kontrol_et, hedef_degeri, tesseract_yolu)
+try:
+    from efsun_okuyucu import _isim_tutar
+except ImportError:  # eski efsun_okuyucu.py
+    def _isim_tutar(a, b):
+        return False
 
 WINDOWS = sys.platform == "win32"
 
@@ -591,17 +596,97 @@ class Bot(threading.Thread):
             return img
         if self.tik_modu == "arka":
             self._arka_basarili += 1
-        # Değişti: art arda iki görüntü aynı olana kadar (en fazla 400 ms) bekle
+        # Değişti: görüntü en az 45 ms boyunca (art arda 3 yakalama) aynı kalana kadar
+        # bekle (en fazla 500 ms). Oyun yeni efsunu birkaç karede çizebiliyor; tek
+        # karelik bekleme eski/yarım yazıyı okutabiliyordu.
         durulma = time.time()
-        while (time.time() - durulma) < 0.4:
+        ayni, ayni_bas = 0, time.time()
+        while (time.time() - durulma) < 0.5:
             if self.dur_istegi.is_set():
                 return None
             time.sleep(0.015)
             yeni, _ = ekran_al(alan)
             if yeni.tobytes() == img.tobytes():
-                return yeni
+                ayni += 1
+                if ayni >= 2 and (time.time() - ayni_bas) >= 0.045:
+                    return yeni
+            else:
+                ayni, ayni_bas = 0, time.time()
             img = yeni
         return img
+
+    @staticmethod
+    def _yakin_mi(efsunlar, satirlar, hedefler, sozluk):
+        """Hedef efsun gelmiş ama değeri düşük okunmuş ya da adı bozuk okunmuş olabilir mi?
+        Öyleyse başka okuma yöntemleriyle bir daha bakmaya değer."""
+        for h in hedefler:
+            var, d = hedef_degeri(h, efsunlar, sozluk)
+            if var and d is not None and h.en_az > 0 and d < h.en_az:
+                return True
+            if not var:
+                for ham in satirlar:
+                    try:
+                        if _isim_tutar(h.isim, ham):
+                            return True
+                    except Exception:
+                        pass
+        return False
+
+    def _oyla(self, ocr, img, sozluk, hedefler, mod, ilk_efs, ilk_tamam):
+        """Aynı görüntüyü farklı yöntemlerle okur. En az 2 yöntem hedefi görürse True.
+        Tek bir yöntemin yanlış okuması ne botu boşuna durdurur ne de efsunu kaçırtır."""
+        yontemler = []
+        if getattr(ocr, "_rapid", None) is not None:
+            yontemler = [("satır satır", getattr(ocr, "_oku_hizli", None)),
+                         ("tam sayfa x3", lambda i: ocr._oku_tek(i, 3)),
+                         ("tam sayfa x4", lambda i: ocr._oku_tek(i, 4))]
+        yontemler = [(ad, f) for ad, f in yontemler if f]
+        oy = 1 if ilk_tamam else 0
+        gorulen = [ilk_efs]
+        tutan_efs = ilk_efs if ilk_tamam else None
+        # 1) Ucuz yol: sadece hedefe benzeyen satırı farklı büyütmelerle yeniden oku
+        yeniden = getattr(ocr, "satiri_yeniden_oku", None)
+        if yeniden and getattr(ocr, "_son_seritler", None):
+            def secici(metin):
+                for h in hedefler:
+                    if _isim_tutar(h.isim, metin) or hedef_degeri(h, efsunlari_cikar([metin], sozluk), sozluk)[0]:
+                        return True
+                return False
+            tekrarlar = yeniden(secici)
+            if tekrarlar:
+                ilk_satirlar = [m for m, _ in ocr._son_seritler]
+                ek_oy = 0
+                for metin, okumalar in tekrarlar:
+                    for ok in okumalar:
+                        e = efsunlari_cikar([ok if m == metin else m for m in ilk_satirlar], sozluk)
+                        gorulen.append(e)
+                        if hedefleri_kontrol_et(e, hedefler, mod, sozluk)[0]:
+                            ek_oy += 1
+                            tutan_efs = tutan_efs or e
+                toplam = oy + ek_oy
+                if toplam >= 3:
+                    return True, toplam, tutan_efs, gorulen
+                okuma_sayisi = sum(len(o) for _m, o in tekrarlar)
+                if toplam == 0 or (toplam == 1 and okuma_sayisi - ek_oy >= 3):
+                    return False, toplam, tutan_efs, gorulen
+                oy = toplam if toplam < 2 else 1  # 2 oy: tam sayfa okumayla bir kez daha bak
+                if toplam == 2:
+                    yontemler = [y for y in yontemler if y[0] == "tam sayfa x3"]
+        # 2) Tam sayfa okumalar (hızlı okuma kullanılamıyorsa ya da oylar bölünmüşse)
+        for i, (_ad, f) in enumerate(yontemler):
+            if oy >= 2:
+                break
+            if oy + (len(yontemler) - i) < 2:
+                break  # kalan yöntemlerle 2'ye ulaşılamaz
+            try:
+                e = efsunlari_cikar(f(img), sozluk)
+            except Exception:
+                continue
+            gorulen.append(e)
+            if hedefleri_kontrol_et(e, hedefler, mod, sozluk)[0]:
+                oy += 1
+                tutan_efs = tutan_efs or e
+        return oy >= 2, oy, tutan_efs, gorulen
 
     @staticmethod
     def _hedef_ozeti(efsunlar, hedefler, sozluk):
@@ -700,39 +785,44 @@ class Bot(threading.Thread):
                 self.kuyruk.put(("deneme", deneme))
                 tamam, _k = hedefleri_kontrol_et(efsunlar, hedefler, a["mod"], sozluk)
                 not_ = ""
-                if tamam:
-                    # Durmadan önce emin ol: ekranı iki kez daha oku, 3 okumanın en az 2'si tutmalı.
-                    tutan, resimler, son_efs = 1, [img], None
-                    for _t in range(2):
+                ilk_tamam = tamam
+                if tamam or self._yakin_mi(efsunlar, satirlar, hedefler, sozluk):
+                    # Aynı görüntüyü farklı yöntemlerle de oku: en az ikisi hedefi görmeli.
+                    tamam, oy, tutan_efs, gorulen = self._oyla(ocr, img, sozluk, hedefler, a["mod"],
+                                                               efsunlar, ilk_tamam)
+                    if tamam:
+                        # Pencere o an hâlâ değişiyorsa emin olmak için biraz sonra bir daha bak
                         self._bekle(80)
                         img2, _ = ekran_al(alan)
-                        efs2 = efsunlari_cikar(ocr.oku(img2), sozluk)
-                        t2, _ = hedefleri_kontrol_et(efs2, hedefler, a["mod"], sozluk)
-                        tutan += 1 if t2 else 0
-                        resimler.append(img2)
-                        son_efs = efs2
-                    if tutan >= 2:
-                        # Bağımsız ikinci yöntemle de kontrol et. efsunlari_cikar aynı efsun için
-                        # farklı değer okunursa düşük olanı seçer, yani iki yöntem de hedefi
-                        # tutmadan bot durmaz.
-                        dogrula = getattr(ocr, "dogrulama_oku", None) or ocr.oku
-                        efs3 = efsunlari_cikar(dogrula(img2), sozluk)
-                        t3, _ = hedefleri_kontrol_et(efs3, hedefler, a["mod"], sozluk)
-                        if not t3:
-                            self.log(f"#{deneme}: ikinci okuma yöntemi farklı gördü "
-                                     f"({self._hedef_ozeti(efs3, hedefler, sozluk).split('   (')[0]}), durmuyorum.")
-                            son_efs = efs3
-                            tutan = 0
-                    if tutan < 2:
-                        # İlk görüntü yarım çizilmiş pencereydi: gerçek değer teyit okumalarındaki
-                        efsunlar = son_efs or efsunlar
-                        tamam = False
-                        not_ = "   [ilk görüntü yarım çizilmişti, doğru değer bu]"
-                        try:  # inceleme için resimleri sakla
+                        if img2.tobytes() != img.tobytes():
+                            e2 = efsunlari_cikar(ocr.oku(img2), sozluk)
+                            t2, _ = hedefleri_kontrol_et(e2, hedefler, a["mod"], sozluk)
+                            if not t2:
+                                t2, _o, _t, _g = self._oyla(ocr, img2, sozluk, hedefler, a["mod"], e2, False)
+                            if not t2:
+                                tamam = False
+                                not_ = "   [pencere değişiyordu, tekrar bakıldı]"
+                                efsunlar = e2
+                        if tamam:
+                            efsunlar = tutan_efs or efsunlar
+                            if not ilk_tamam:
+                                not_ = "   [ilk okuma düşük görmüştü, diğer okumalar doğruladı]"
+                    if not tamam:
+                        # Kayda hedefi görmeyen okumayı yaz (çoğunluk o)
+                        for e in gorulen[1:] + gorulen[:1]:
+                            if not hedefleri_kontrol_et(e, hedefler, a["mod"], sozluk)[0]:
+                                efsunlar = e
+                                break
+                    if not tamam and oy == 1:
+                        # Bir yöntem gördü, diğerleri görmedi: durmuyoruz ama resmi saklıyoruz
+                        not_ = "   [bir okuma hedefi gördü, diğerleri görmedi, devam]"
+                        try:
                             klas = os.path.join(uygulama_klasoru(), "teyit")
                             os.makedirs(klas, exist_ok=True)
-                            for j, r in enumerate(resimler, 1):
-                                r.save(os.path.join(klas, f"deneme{deneme}_okuma{j}.png"))
+                            eskiler = sorted(os.listdir(klas))
+                            for eski in eskiler[:-40]:
+                                os.remove(os.path.join(klas, eski))
+                            img.save(os.path.join(klas, f"deneme{deneme:05d}.png"))
                         except Exception:
                             pass
                 self.log(f"#{deneme}: {self._hedef_ozeti(efsunlar, hedefler, sozluk)}{not_}")
