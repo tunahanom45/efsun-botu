@@ -230,20 +230,108 @@ MAKRO_VARSAYILAN = {
 }
 
 
-class MakroBot(threading.Thread):
-    """Bir tuşu basılı tutar, seçili tuşlara sırayla belirlenen adet kadar basar."""
+def on_pencere():
+    """Öndeki (klavyenin gittiği) pencere."""
+    if not WINDOWS:
+        return 0
+    return user32.GetForegroundWindow() or 0
 
-    def __init__(self, makro, kuyruk):
+
+def pencere_pid(hwnd):
+    if not WINDOWS or not hwnd:
+        return 0
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+class MakroBot(threading.Thread):
+    """Bir tuşu basılı tutar, seçili tuşlara sırayla belirlenen adet kadar basar.
+    Sadece oyun penceresi öndeyken çalışır: başka pencereye geçince bekler,
+    oyuna dönünce basılı tuşu yeniden basıp kaldığı yerden devam eder."""
+
+    YENILEME = 0.5  # basılı tuşu bu aralıkla yeniden bildir
+
+    def __init__(self, makro, kuyruk, on_pencere_f=None, pid_f=None):
         super().__init__(daemon=True)
         self.m = makro
         self.kuyruk = kuyruk
         self.dur_istegi = threading.Event()
+        self._on = on_pencere_f or on_pencere
+        self._pid = pid_f or pencere_pid
+        self._kendi_pid = os.getpid()
+        self.oyun = None
+        self._tutuluyor = False
+        self._son_yenileme = 0.0
+        self._bekliyor = False
 
     def durdur(self):
         self.dur_istegi.set()
 
     def log(self, mesaj):
         self.kuyruk.put(("log", "[Makro] " + mesaj))
+
+    def _oyunda(self):
+        hwnd = self._on()
+        if not WINDOWS and not hwnd:
+            return True
+        if self.oyun is None:
+            if hwnd and self._pid(hwnd) != self._kendi_pid:
+                self.oyun = hwnd
+                return True
+            return False
+        return hwnd == self.oyun
+
+    def _tut(self, tutulan):
+        tusu_tut(tutulan)
+        self._tutuluyor = True
+        self._son_yenileme = time.monotonic()
+
+    def _birak(self, tutulan):
+        if self._tutuluyor:
+            try:
+                tusu_birak(tutulan)
+            except Exception:
+                pass
+        self._tutuluyor = False
+
+    def _oyunu_bekle(self, tutulan):
+        """Oyun öndeyse True. Değilse basılı tuşu bırakıp oyun öne gelene kadar bekler.
+        Durdurulursa False."""
+        ilk_bekleme = True
+        while not self.dur_istegi.is_set():
+            if self._oyunda():
+                if self._bekliyor:
+                    self._bekliyor = False
+                    self.log("Oyuna döndün, devam ediyorum.")
+                if tutulan and not self._tutuluyor:
+                    self._tut(tutulan)
+                elif tutulan and time.monotonic() - self._son_yenileme >= self.YENILEME:
+                    self._tut(tutulan)  # oyun tuşu unuttuysa yeniden görsün
+                return True
+            if tutulan:
+                self._birak(tutulan)
+            if ilk_bekleme and not self._bekliyor:
+                self._bekliyor = True
+                if self.oyun is None:
+                    self.log("Oyun penceresine tıkla, makro oyun öne gelince başlayacak.")
+                else:
+                    self.log("Oyun penceresinden çıktın, makro bekliyor.")
+            ilk_bekleme = False
+            self.dur_istegi.wait(0.05)
+        return False
+
+    def _bekle(self, sure, tutulan):
+        """sure kadar bekler; bu sırada oyundan çıkılırsa duraklar. Durdurulursa True."""
+        bitis = time.monotonic() + sure
+        while True:
+            if not self._oyunu_bekle(tutulan):
+                return True
+            kalan = bitis - time.monotonic()
+            if kalan <= 0:
+                return False
+            if self.dur_istegi.wait(min(0.05, kalan)):
+                return True
 
     def run(self):
         tut = self.m.get("tut") or {}
@@ -255,22 +343,21 @@ class MakroBot(threading.Thread):
         toplam = sum(kalan.values())
         basilan = 0
         try:
-            if tutulan:
-                tusu_tut(tutulan)
+            if self._oyunu_bekle(tutulan) and tutulan:
                 self.log(f"{tutulan} basılı tutuluyor.")
             if not kalan:
                 self.log("Basılacak tuş seçili değil. Sadece basılı tutuyorum, durdurmak için F8.")
-                while not self.dur_istegi.wait(0.05):
+                while not self._bekle(0.05, tutulan):
                     pass
             while kalan and not self.dur_istegi.is_set():
                 for i in list(kalan):
-                    if self.dur_istegi.is_set():
+                    if not self._oyunu_bekle(tutulan):
                         break
                     tusa_bas(tuslar[i]["tus"])
                     kalan[i] -= 1; basilan += 1
                     if kalan[i] <= 0:
                         del kalan[i]
-                    if self.dur_istegi.wait(aralik):
+                    if self._bekle(aralik, tutulan):
                         break
                 self.kuyruk.put(("makro_ilerleme", (basilan, toplam)))
             if not self.dur_istegi.is_set():
@@ -281,10 +368,7 @@ class MakroBot(threading.Thread):
             self.log(f"HATA: {h}")
         finally:
             if tutulan:
-                try:
-                    tusu_birak(tutulan)  # tuş basılı kalmasın
-                except Exception:
-                    pass
+                self._birak(tutulan)  # tuş basılı kalmasın
             self.kuyruk.put(("makro_bitti", basilan))
 
 
